@@ -1,0 +1,80 @@
+name: Daily Thawab Instagram Post
+
+on:
+  schedule:
+    # 06:00 UTC = 09:00 AM (بتوقيت مكة المكرمة / غازي عنتاب UTC+3)
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "تجربة إنشاء الصورة فقط دون النشر على إنستغرام"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+permissions:
+  contents: write
+
+jobs:
+  design_and_publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system Arabic fonts and libraqm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-core libraqm-dev libfribidi-dev libharfbuzz-dev
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests
+
+      - name: Render daily quote image
+        run: python -m src.main --render-only
+
+      - name: Commit rendered image so Meta API can fetch it via HTTPS
+        run: |
+          git config user.name "thawab-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add output/latest.png
+          if git diff --cached --quiet; then
+            echo "لا يوجد تغيير جديد في الصورة."
+          else
+            git commit -m "chore: render daily quote card"
+            git push
+          fi
+
+      - name: Publish image to Instagram
+        if: ${{ inputs.dry_run != 'true' }}
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IMAGE_PUBLIC_URL: ${{ secrets.IMAGE_PUBLIC_URL }}
+        run: |
+          sleep 8
+          python -m src.main --publish-only
+
+      - name: Commit updated posting state
+        if: ${{ inputs.dry_run != 'true' }}
+        run: |
+          git config user.name "thawab-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add data/state.json
+          if git diff --cached --quiet; then
+            echo "لا يوجد تغيير في حالة النشر."
+          else
+            git commit -m "chore: update posted quote state"
+            git push
+          fi
